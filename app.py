@@ -28,7 +28,7 @@ PAGE = r"""<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>PDF CONVERTER</title>
+<title>To PDF</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
@@ -41,7 +41,7 @@ PAGE = r"""<!doctype html>
     --glass: rgba(255, 255, 255, 0.075);
     --glass-edge: rgba(255, 255, 255, 0.2);
     --text: #f3ead9;
-    --muted: rgba(243, 234, 217, 0.64);
+    --muted: rgba(243, 234, 217, 0.82);
   }
   * { box-sizing: border-box; }
   html, body { height: 100%; margin: 0; }
@@ -167,7 +167,7 @@ PAGE = r"""<!doctype html>
     transition: transform .15s, background .2s, opacity .2s;
   }
   button.go:hover:not(:disabled) { background: #fff7e8; transform: translateY(-1px); }
-  button.go:disabled { opacity: 0.38; cursor: not-allowed; }
+  button.go:disabled { opacity: 0.6; cursor: not-allowed; background: rgba(243,234,217,0.55); }
   .spin {
     width: 16px; height: 16px; border-radius: 50%;
     border: 2px solid rgba(13, 24, 21, 0.25); border-top-color: var(--ink);
@@ -179,6 +179,17 @@ PAGE = r"""<!doctype html>
   .status { min-height: 1.3em; margin: 14px 0 0; font-size: 0.9rem; text-align: center; color: var(--muted); }
   .status.ok { color: #9fe0b5; }
   .status.err { color: #ffb4a0; }
+  .status.wait { color: var(--cream); }
+
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: -10px 0 22px; padding: 0; list-style: none; }
+  .chips li { font-size: 0.7rem; font-weight: 600; letter-spacing: 0.05em; padding: 4px 9px;
+              border-radius: 999px; border: 1px solid rgba(243,234,217,0.28); color: var(--text); }
+  button.again { display: none; width: 100%; margin-top: 10px; padding: 11px 16px; border-radius: 12px;
+                 font: inherit; font-weight: 600; color: var(--text); cursor: pointer;
+                 background: transparent; border: 1px solid rgba(243,234,217,0.4); }
+  button.again.show { display: block; }
+  button.again:hover { background: rgba(255,255,255,0.1); }
+  @media (max-width: 600px) { button.go, button.again { padding-top: 16px; padding-bottom: 16px; } }
 
   .foot { margin: 20px 0 0; padding-top: 16px; border-top: 1px solid rgba(255,255,255,0.1);
           font-size: 0.78rem; color: var(--muted); line-height: 1.5; }
@@ -198,6 +209,10 @@ PAGE = r"""<!doctype html>
   <h1>Make it a PDF.</h1>
   <p class="lede">Drop in a Word, PowerPoint, Excel, image or text file and get a PDF back.</p>
 
+  <ul class="chips" aria-label="Supported formats">
+    <li>DOCX</li><li>PPTX</li><li>XLSX</li><li>ODT</li><li>RTF</li><li>HTML</li><li>TXT</li><li>CSV</li><li>JPG</li><li>PNG</li>
+  </ul>
+
   <form id="form">
     <label class="drop" id="drop">
       <input type="file" id="file" name="file" accept=".doc,.docx,.ppt,.pptx,.xls,.xlsx,.odt,.odp,.ods,.rtf,.html,.htm,.txt,.md,.csv,.jpg,.jpeg,.png,.bmp,.gif,.tiff,.webp">
@@ -216,9 +231,10 @@ PAGE = r"""<!doctype html>
 
     <button class="go" id="go" type="submit" disabled><span class="spin"></span><span id="label">Convert to PDF</span></button>
     <p class="status" id="status" role="status" aria-live="polite"></p>
+    <button type="button" class="again" id="again">Download again</button>
   </form>
 
-  <p class="foot">The uploaded copy is deleted from the server as soon as the PDF is ready.</p>
+  <p class="foot">Not stored, not shared. Your file is deleted from the server as soon as the PDF is ready.</p>
 </main>
 
 <script>
@@ -230,6 +246,20 @@ PAGE = r"""<!doctype html>
   var go = document.getElementById("go");
   var label = document.getElementById("label");
   var statusEl = document.getElementById("status");
+  var again = document.getElementById("again");
+  var last = null, timers = [];
+  var MAX = 50 * 1024 * 1024;
+  var OK = /\.(docx?|pptx?|xlsx?|odt|odp|ods|rtf|html?|txt|md|csv|jpe?g|png|bmp|gif|tiff?|webp)$/i;
+
+  function clearTimers() { timers.forEach(clearTimeout); timers = []; }
+  function save(r) {
+    var url = URL.createObjectURL(r.blob);
+    var a = document.createElement("a");
+    a.href = url; a.download = r.name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+  }
+  again.addEventListener("click", function () { if (last) save(last); });
 
   function setStatus(text, kind) {
     statusEl.textContent = text || "";
@@ -244,14 +274,18 @@ PAGE = r"""<!doctype html>
 
   function refresh() {
     var f = input.files[0];
-    if (!f) { chosen.classList.remove("show"); go.disabled = true; return; }
+    setStatus("");
+    if (!f) { chosen.classList.remove("show"); go.disabled = true; again.classList.remove("show"); return; }
+    again.classList.remove("show"); last = null;
+    if (/\.pdf$/i.test(f.name)) { go.disabled = true; setStatus("That file is already a PDF.", "err"); }
+    else if (!OK.test(f.name)) { go.disabled = true; setStatus("This file type isn't supported. Try Word, PowerPoint, Excel, an image or a text file.", "err"); }
+    else if (f.size > MAX) { go.disabled = true; setStatus("That file is over 50 MB.", "err"); }
     var dot = f.name.lastIndexOf(".");
     document.getElementById("ext").textContent = dot > -1 ? f.name.slice(dot + 1, dot + 6) : "file";
     document.getElementById("name").textContent = f.name;
     document.getElementById("size").textContent = fmtSize(f.size);
     chosen.classList.add("show");
-    go.disabled = false;
-    setStatus("");
+    if (!statusEl.classList.contains("err")) { go.disabled = false; setStatus(""); }
   }
 
   input.addEventListener("change", refresh);
@@ -277,7 +311,9 @@ PAGE = r"""<!doctype html>
     var data = new FormData();
     data.append("file", f);
     go.disabled = true; go.classList.add("busy"); label.textContent = "Converting\u2026";
-    setStatus("");
+    setStatus(""); again.classList.remove("show");
+    timers.push(setTimeout(function () { setStatus("Still working. Office files can take a minute or more.", "wait"); }, 8000));
+    timers.push(setTimeout(function () { setStatus("Almost there. If the server was asleep, the first conversion is slower.", "wait"); }, 30000));
 
     fetch("/convert", { method: "POST", body: data })
       .then(function (res) {
@@ -292,16 +328,16 @@ PAGE = r"""<!doctype html>
         return res.blob().then(function (blob) { return { blob: blob, name: fname }; });
       })
       .then(function (r) {
-        var url = URL.createObjectURL(r.blob);
-        var a = document.createElement("a");
-        a.href = url; a.download = r.name;
-        document.body.appendChild(a); a.click(); a.remove();
-        setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+        last = r; save(r);
+        again.classList.add("show");
         setStatus("Done. " + r.name + " was saved to your downloads.", "ok");
       })
-      .catch(function (err) { setStatus(err.message, "err"); })
+      .catch(function (err) {
+        setStatus(err.message === "Failed to fetch" ? "Couldn't reach the server. Wait a moment and try again." : err.message, "err");
+      })
       .finally(function () {
-        go.classList.remove("busy"); label.textContent = "Convert to PDF"; go.disabled = !input.files[0];
+        clearTimers();
+        go.classList.remove("busy"); label.textContent = "Convert to PDF"; go.disabled = !input.files[0] || statusEl.classList.contains("err");
       });
   });
 })();
